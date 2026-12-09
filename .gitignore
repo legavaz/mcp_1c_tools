@@ -8,6 +8,7 @@
 # Локальные настройки и логи
 .v8-project.json
 opencode.json
+scripts/mcp-1c.launch.json
 *.log
 tmp/
 out/
