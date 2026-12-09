@@ -1,0 +1,11 @@
+{
+  "launcher": "C:\\Program Files\\1cv8\\common\\1cestart.exe",
+  "platformBin": "C:\\Program Files\\1cv8\\8.3.27.2342\\bin",
+  "base": "D:\\base\\DemoHRMCorp",
+  "user": "Пользователь",
+  "password": "",
+  "port": 6003,
+  "epf": "MCP_Toolkit.epf",
+  "mode": "embedded",
+  "extraArgs": []
+}

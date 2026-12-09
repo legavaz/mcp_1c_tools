@@ -9,6 +9,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+$repoRoot    = Split-Path $PSScriptRoot -Parent
+$examplePath = Join-Path $PSScriptRoot 'mcp-1c.launch.example.json'
+
 function Write-Info([string]$Message) {
     if (-not $Quiet) { Write-Host $Message }
 }
@@ -21,7 +24,42 @@ function Get-Health([int]$P) {
     }
 }
 
+function Find-Launcher {
+    foreach ($p in @(
+        'C:\Program Files\1cv8\common\1cestart.exe',
+        'C:\Program Files (x86)\1cv8\common\1cestart.exe'
+    )) {
+        if (Test-Path $p) { return $p }
+    }
+    foreach ($root in @('C:\Program Files\1cv8', 'C:\Program Files (x86)\1cv8')) {
+        if (-not (Test-Path $root)) { continue }
+        $f = Get-ChildItem $root -Recurse -Filter '1cestart.exe' -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($f) { return $f.FullName }
+    }
+    return $null
+}
+
+function Find-PlatformBin {
+    $dirs = @()
+    foreach ($root in @('C:\Program Files\1cv8', 'C:\Program Files (x86)\1cv8')) {
+        if (-not (Test-Path $root)) { continue }
+        $dirs += Get-ChildItem $root -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object { Join-Path $_.FullName 'bin' } |
+            Where-Object { Test-Path (Join-Path $_ '1cv8c.exe') }
+    }
+    if (-not $dirs) { return $null }
+    return ($dirs | Sort-Object {
+        $verDir = Split-Path (Split-Path $_ -Parent) -Leaf
+        try { [version]$verDir } catch { [version]'0.0.0.0' }
+    } -Descending | Select-Object -First 1)
+}
+
 if (-not (Test-Path $ConfigPath)) {
+    if (Test-Path $examplePath) {
+        Copy-Item $examplePath $ConfigPath
+        throw "Config created from example: $ConfigPath. Fill 'base' and 'user', then rerun."
+    }
     throw "Config not found: $ConfigPath"
 }
 
@@ -33,20 +71,36 @@ if (-not $Port) { $Port = if ($cfg.port) { [int]$cfg.port } else { 6003 } }
 $base = [string]$cfg.base
 $user = [string]$cfg.user
 $pass = [string]$cfg.password
-$epf  = [string]$cfg.epf
 $mode = if ($cfg.mode) { [string]$cfg.mode } else { 'embedded' }
-if (-not $base -or -not $epf) { throw "Config must define 'base' and 'epf'" }
+
+$epf = [string]$cfg.epf
+if (-not $epf) { $epf = 'MCP_Toolkit.epf' }
+if (-not [IO.Path]::IsPathRooted($epf)) { $epf = Join-Path $repoRoot $epf }
+
+if (-not $base) { throw "Set 'base' in $ConfigPath" }
+if (-not $user) { throw "Set 'user' in $ConfigPath" }
+
+# Paths are auto-detected when the config does not provide them (fresh install).
+$launcher = [string]$cfg.launcher
+if (-not $launcher -or -not (Test-Path $launcher)) { $launcher = Find-Launcher }
+
+$platformBin = [string]$cfg.platformBin
+if (-not $platformBin -or -not (Test-Path (Join-Path $platformBin '1cv8c.exe'))) {
+    $platformBin = Find-PlatformBin
+}
 
 # Client selection:
 #   auto  -> 1cestart.exe (uses the client type configured in 1C settings)
 #   thin  -> 1cv8c.exe
 #   thick -> 1cv8.exe
 switch ($Client) {
-    'thin'  { $exe = Join-Path ([string]$cfg.platformBin) '1cv8c.exe' }
-    'thick' { $exe = Join-Path ([string]$cfg.platformBin) '1cv8.exe' }
-    default { $exe = [string]$cfg.launcher }
+    'thin'  { $exe = if ($platformBin) { Join-Path $platformBin '1cv8c.exe' } }
+    'thick' { $exe = if ($platformBin) { Join-Path $platformBin '1cv8.exe' } }
+    default { $exe = $launcher }
 }
-if (-not $exe -or -not (Test-Path $exe)) { throw "Client executable not found: $exe" }
+if (-not $exe -or -not (Test-Path $exe)) {
+    throw "Client executable not found (Client=$Client, launcher=$launcher, platformBin=$platformBin)"
+}
 
 if ($Restart) {
     Get-CimInstance Win32_Process -Filter "Name='1cv8.exe' OR Name='1cv8c.exe'" -ErrorAction SilentlyContinue |
